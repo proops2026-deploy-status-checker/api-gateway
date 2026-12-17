@@ -4,5 +4,6 @@ metadata:
   name: api-gateway-cm
 data:
   PORT: "3000"
+  METRICS_PORT: "9464"
   DEPLOY_SERVICE_URL: "http://deploy-service:3001"
   LOG_SERVICE_URL: "http://log-service:3002"

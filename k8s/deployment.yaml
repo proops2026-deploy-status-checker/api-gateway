@@ -13,13 +13,21 @@ spec:
     metadata:
       labels:
         app: api-gateway
+      annotations:
+        # Picked up by Grafana Alloy (proops2026 monitoring/alloy/config.alloy) — scrape :9464/metrics every 30 s
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9464"
+        prometheus.io/path: "/metrics"
     spec:
       containers:
         - name: api-gateway
           image: tert62/dsc-api-gateway:eff7380
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 3000
+            - name: http
+              containerPort: 3000
+            - name: metrics
+              containerPort: 9464
           envFrom:
             - configMapRef:
                 name: api-gateway-cm
