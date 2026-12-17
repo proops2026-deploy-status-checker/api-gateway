@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import jwt from "jsonwebtoken";
+import type { GatewayMetrics } from "./metrics";
 
 // API gateway: the only public entry point (IRD-003 Decision #1). Authenticates, routes to
 // deploy-service / log-service with per-route timeouts, and serves the read-only dashboard UI.
@@ -14,6 +15,7 @@ export interface GatewayConfig {
   defaultUpstreamTimeoutMs?: number;
   overviewTimeoutMs?: number;
   publicDir?: string;
+  metrics?: GatewayMetrics;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
@@ -171,6 +173,8 @@ export function createApp(config: GatewayConfig) {
 
   const app = express();
   app.disable("x-powered-by");
+  // First middleware: times and counts every response, including 401/404 and upstream 502/504.
+  if (config.metrics) app.use(config.metrics.middleware);
   app.use(securityHeaders);
   app.use(requestId);
   app.use(express.json({ limit: "1mb" }));
