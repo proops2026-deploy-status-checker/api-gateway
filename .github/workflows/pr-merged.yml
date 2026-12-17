@@ -8,7 +8,7 @@ jobs:
     with:
       image-name: tert62/dsc-api-gateway
       image-tag: ${{ github.sha }}
-      platforms: linux/amd64,linux/arm64 # one tag for Intel + ARM nodes (minikube on Apple Silicon)
+      platforms: linux/amd64,linux/arm64 # one tag for Intel + ARM nodes (k3s EC2 = amd64, minikube on Apple Silicon = arm64)
       test-script: test:coverage
       push-image: true # master = push tert62/dsc-api-gateway:<sha> once; every env promotes this tag
     secrets:
@@ -25,4 +25,7 @@ jobs:
       image-tag: ${{ needs.app-ci.outputs.image-tag }}
       service-name: api-gateway
       app-secret-keys: JWT_SECRET CI_API_KEY
+      # Day 35: dev = k3s on the EC2. The runner lives on the node (outbound-only) and deploys with the
+      # ns-dev ServiceAccount kubeconfig in env secret KUBE_CONFIG_DATA. staging/prod keep the minikube default.
+      runs-on: '["self-hosted", "k3s-dev"]'
     secrets: inherit # env secrets resolve only inside the job that declares environment: dev
