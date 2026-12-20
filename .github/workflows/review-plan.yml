@@ -19,17 +19,20 @@ jobs:
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Same group as reusable-iac.yml: never two Terraform runs against dev at once (S3 lockfile is the hard guard).
+    # Own group per PR, NOT the shared iac-<repo>-dev group: GitHub keeps only ONE pending run per group and cancels
+    # older pending ones even with cancel-in-progress: false (Day 36: /review-plan on C1 was cancelled by C2's).
+    # Two plans in parallel are safe: the S3 lockfile serializes state access, -lock-timeout waits for it.
     concurrency:
-      group: iac-${{ github.repository }}-dev
-      cancel-in-progress: false
+      group: review-plan-${{ github.event.issue.number }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
         with:
           ref: refs/pull/${{ github.event.issue.number }}/head
 
       # Platform composite: pinned Terraform + AWS creds + init (S3 backend) + fmt -check + validate
-      - uses: proops2026-deploy-status-checker/proops2026-cicd-platform/.github/actions/tf-action@v2
+      - id: setup
+        uses: proops2026-deploy-status-checker/proops2026-cicd-platform/.github/actions/tf-action@v2
         with:
           working-directory: iac/dev
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -44,13 +47,25 @@ jobs:
           echo "terraform plan exit code: $?" | tee -a plan.txt
           grep -E '^Plan:|No changes|^Error' plan.txt || true
 
+      # Setup failed (bad AWS creds, init, fmt, validate): still hand the agent a plan.txt, so the PR gets an honest
+      # "cannot review" instead of silence (Day 36: dead AWS key -> no review at all).
+      - name: Record setup failure
+        if: failure() && steps.setup.outcome == 'failure'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p iac/dev
+          printf 'Error: terraform setup failed before plan (AWS credentials, init, fmt -check or validate).\nNo plan was produced. See the "Terraform Setup" step log: %s\n' "$RUN_URL" > iac/dev/plan.txt
+
       - uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() }}
         with:
           name: terraform-plan
           path: iac/dev/plan.txt
           retention-days: 7
 
       - name: Notify the fleet
+        if: ${{ !cancelled() }}
         env:
           FLEET_URL: ${{ vars.FLEET_URL }}
           FLEET_TOKEN: ${{ secrets.FLEET_WEBHOOK_TOKEN }}
