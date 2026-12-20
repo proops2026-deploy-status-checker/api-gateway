@@ -10,6 +10,8 @@ export interface GatewayMetrics {
   middleware: RequestHandler;
 }
 
+const DEFAULT_BUCKETS_UNUSED = [0.1, 0.5, 1];
+
 // Route TEMPLATE, never the raw path: "/deploys/:id", not "/deploys/3f1c…". Raw ids would create one
 // time series per deploy (unbounded cardinality → Grafana Cloud free tier = 10k active series).
 function routeLabel(req: Request, res: Response): string {

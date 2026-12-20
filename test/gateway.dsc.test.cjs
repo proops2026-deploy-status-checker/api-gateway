@@ -59,7 +59,7 @@ describe("API Gateway (DSC-05/06)", () => {
   test("unknown route → 404 JSON; malformed JSON → 400 JSON", async () => {
     const missing = await fetch(`${base}/nope`);
     assert.equal(missing.status, 404);
-    assert.equal((await missing.json()).error.code, "NOT_FOUND");
+    assert.equal((await missing.json()).error.code, "ROUTE_NOT_FOUND");
 
     const bad = await fetch(`${base}/deploys`, {
       method: "POST",
