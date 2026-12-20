@@ -53,7 +53,7 @@ describe("RED metrics (Day 31)", () => {
     await fetch(`${base}/deploys/${deployId}`); // no JWT → 401
     await fetch(`${base}/nope`); // 404
     const failed = await fetch(`${base}/deploys/${deployId}/logs`, { headers: { "x-api-key": CI_API_KEY } });
-    assert.equal(failed.status, 502);
+    assert.equal(failed.status, 503);
 
     const body = await metrics.registry.metrics();
     assert.match(body, /http_requests_total\{method="GET",route="\/health",status="200"\} 1/);
