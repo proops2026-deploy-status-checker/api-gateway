@@ -6,6 +6,7 @@ locals {
     ResponsibleParty = var.responsible_party
     Owner            = var.owner
     Email            = var.owner_email
+    CostCenter       = "proops-training"
   }
 }
 
