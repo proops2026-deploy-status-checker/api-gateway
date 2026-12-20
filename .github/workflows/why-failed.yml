@@ -1,0 +1,62 @@
+name: Agent B — /why-failed
+# Day 36 fleet trigger: a PR comment "/why-failed" -> find the latest FAILED run for the PR head SHA -> POST it to the
+# fleet (agent-ops/fleet.py /ci-failed on the operator's laptop, behind ngrok). The agent's diagnosis comes back as a
+# PR comment posted by the fleet. issue_comment workflows always run from the DEFAULT branch: changes here only take
+# effect after merge to master.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  actions: read        # gh run list
+  pull-requests: write # only for the "nothing to triage" reply below
+
+jobs:
+  notify-fleet:
+    # PR comments only, starting with /why-failed, and only from people with write access (anyone can comment on a
+    # public repo: without this check a stranger could make the agent burn tokens on demand).
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/why-failed') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: why-failed-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Find the latest failed run for the PR head commit
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        # github.head_ref is EMPTY on issue_comment events: ask the API for the PR head SHA instead.
+        run: |
+          SHA=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)
+          RUN_ID=$(gh run list --repo "$REPO" --commit "$SHA" --status failure --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          echo "head=$SHA run_id=${RUN_ID:-none}"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Nothing to triage
+        if: steps.run.outputs.run_id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --body "🤖 No failed run for the head commit of this PR — nothing to triage."
+
+      - name: Notify the fleet
+        if: steps.run.outputs.run_id != ''
+        env:
+          FLEET_URL: ${{ vars.FLEET_URL }}
+          FLEET_TOKEN: ${{ secrets.FLEET_WEBHOOK_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          RUN_ID: ${{ steps.run.outputs.run_id }}
+        # jq builds the JSON (no string interpolation into JSON = no injection); --fail-with-body makes a 401/400 red.
+        run: |
+          [ -n "$FLEET_URL" ] || { echo "::error::repo variable FLEET_URL not set (scripts/agent-stack.sh start sets it)"; exit 1; }
+          jq -n --arg repo "$REPO" --argjson pr "$PR" --argjson run "$RUN_ID" \
+            '{repo: $repo, pr_number: $pr, run_id: $run}' |
+          curl --fail-with-body -sS --max-time 20 -X POST "$FLEET_URL/ci-failed" \
+            -H "Authorization: Bearer $FLEET_TOKEN" -H 'Content-Type: application/json' --data-binary @-
