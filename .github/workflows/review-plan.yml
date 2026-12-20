@@ -1,0 +1,65 @@
+name: Agent C — /review-plan
+# Day 36 fleet trigger: a PR comment "/review-plan" -> terraform plan of the PR head (iac/dev) -> plan.txt as artifact
+# -> POST the run id to the fleet (agent-ops/fleet.py /iac-plan-review). The agent reads the artifact and the fleet
+# posts its review as a PR comment. This workflow never applies: plan only. issue_comment runs from master.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  plan-review:
+    # Trusted commenters only: this job checks out PR code and runs `terraform plan` WITH AWS credentials, and a plan
+    # can execute code (providers, external data sources). Never open this to everyone ("pwn request").
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/review-plan') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Same group as reusable-iac.yml: never two Terraform runs against dev at once (S3 lockfile is the hard guard).
+    concurrency:
+      group: iac-${{ github.repository }}-dev
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/pull/${{ github.event.issue.number }}/head
+
+      # Platform composite: pinned Terraform + AWS creds + init (S3 backend) + fmt -check + validate
+      - uses: proops2026-deploy-status-checker/proops2026-cicd-platform/.github/actions/tf-action@v2
+        with:
+          working-directory: iac/dev
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      # A failing plan is still reviewed (the agent reports the error), so don't stop here.
+      - name: Plan
+        working-directory: iac/dev
+        run: |
+          set +e
+          terraform plan -input=false -no-color -lock-timeout=5m > plan.txt 2>&1
+          echo "terraform plan exit code: $?" | tee -a plan.txt
+          grep -E '^Plan:|No changes|^Error' plan.txt || true
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: terraform-plan
+          path: iac/dev/plan.txt
+          retention-days: 7
+
+      - name: Notify the fleet
+        env:
+          FLEET_URL: ${{ vars.FLEET_URL }}
+          FLEET_TOKEN: ${{ secrets.FLEET_WEBHOOK_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          [ -n "$FLEET_URL" ] || { echo "::error::repo variable FLEET_URL not set (scripts/agent-stack.sh start sets it)"; exit 1; }
+          jq -n --arg repo "$REPO" --argjson pr "$PR" --argjson run "$RUN_ID" \
+            '{repo: $repo, pr_number: $pr, run_id: $run}' |
+          curl --fail-with-body -sS --max-time 20 -X POST "$FLEET_URL/iac-plan-review" \
+            -H "Authorization: Bearer $FLEET_TOKEN" -H 'Content-Type: application/json' --data-binary @-
